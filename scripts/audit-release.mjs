@@ -31,7 +31,7 @@ for (const p of files) {
   if (rel !== 'scripts/audit-release.mjs') for (const pattern of patterns) assert(!pattern.test(text), 'sensitive value pattern: ' + rel);
 }
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'app/manifest.json'), 'utf8'));
-assert.equal(manifest.id, 'kc-system'); assert.equal(manifest.version, '1.0.0'); assert.equal(manifest.entry, 'index.js');
+assert.equal(manifest.id, 'kc-system'); assert.equal(manifest.version, '1.1.2'); assert.equal(manifest.entry, 'index.js');
 assert.equal(manifest.manifestVersion, 2);
 assert(fs.existsSync(path.join(root, 'app', manifest.icon)));
 for (const card of manifest.contributes.cards) {

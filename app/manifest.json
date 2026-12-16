@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "kc-system",
   "name": "KC System",
-  "version": "1.0.0",
-  "description": "本地知识卡片库：检索与候选审阅、归档和有效期管理、运行诊断，支持浅色、深色与跟随 Hana 主题。", 
+  "version": "1.1.2",
+  "description": "本地知识卡片库：自动收集后台任务返回的知识草案，审阅后发布。支持检索、归档、有效期管理与收件诊断。",
   "entry": "index.js",
   "capabilities": [
     "app/tools.expose-to-model",
