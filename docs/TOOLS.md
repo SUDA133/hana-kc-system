@@ -37,7 +37,7 @@
 
 ## 候选
 
-kc_archive 支持显式 `[KNOWLEDGE_STORE]` 文本或结构化 proposals。自动捕获也只建候选。kc_verify 的 list/get 供审阅；publish 要求 candidateId、expectedRevision、expectedTargetDigest 与至少10字 reviewSummary。新卡目标 digest 为 absent；已存在时使用审阅时读取的摘要。reject 需要 revision 和 reason。
+kc_archive 支持显式 `[KNOWLEDGE_STORE]` 文本或结构化 proposals。自动捕获也只建候选。可用 `kc_status` 比较 `capture.totals.fromEvent`（后台首次收件）、`fromStatus`（查询首次收件）和 `created`（新增候选）；同一工作流可能对应多条候选。`capture.eventTrace` 为本进程诊断，重启归零。kc_verify 的 list/get 供审阅；publish 要求 candidateId、expectedRevision、expectedTargetDigest 与至少10字 reviewSummary。新卡目标 digest 为 absent；已存在时使用审阅时读取的摘要。reject 需要 revision 和 reason。
 
 若发布返回 committed=true、statusPending=true，表示正式卡已经提交但候选状态尚待收敛；按收据 reconcile，不要重复发布。发布成功附带 indexError 时重建索引，不重新写卡。
 
