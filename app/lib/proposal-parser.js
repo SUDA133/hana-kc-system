@@ -34,6 +34,8 @@ export function isActionableDiagnostic(kind) {
 }
 
 /** 兼容单/双连字符：kc--{agent}-note--{id} 与 kc--{agent}--note--{id} 都是历史合法写法 */
+// An Agent ID may contain "-note-". Prefer the canonical double dash before the card id.
+const CANONICAL_INDEX_LINE_RE = /^索引[:：]\s*kc--([\w-]+?)-+note--+([\w-]+)\s*\|\s*(.*?)\s*\|\s*(.+)$/i;
 const INDEX_LINE_RE = /^索引[:：]\s*kc--([\w-]+?)-+note-+([\w-]+)\s*\|\s*(.*?)\s*\|\s*(.+)$/i;
 /** 区块内显式声明的卡片 id（优先于索引行推断） */
 const CARD_ID_LINE_RE = /^卡\s*id\s*[:：]\s*([\w-]+)\s*$/i;
@@ -198,7 +200,7 @@ export function parseProposals(text) {
       continue;
     }
 
-    const idxMatch = indexLines[0].match(INDEX_LINE_RE);
+    const idxMatch = indexLines[0].match(CANONICAL_INDEX_LINE_RE) ?? indexLines[0].match(INDEX_LINE_RE);
     if (!idxMatch) {
       pushDiag({
         kind: 'bad_index_line',

@@ -252,11 +252,12 @@ function readRecord(limits, candidateId) {
   const file = candidatePath(candidateId);
   let stat;
   try {
-    stat = fs.statSync(file);
-  } catch {
-    return fail('CANDIDATE_NOT_FOUND', `找不到候选：${candidateId}`);
+    stat = fs.lstatSync(file);
+  } catch (error) {
+    if (error?.code === 'ENOENT') return fail('CANDIDATE_NOT_FOUND', '候选不存在');
+    return fail('CANDIDATE_UNREADABLE', '无法核对候选文件状态，停止写入');
   }
-  if (!stat.isFile()) return fail('CANDIDATE_CORRUPT', '候选路径不是普通文件');
+  if (stat.isSymbolicLink() || !stat.isFile()) return fail('CANDIDATE_CORRUPT', '候选路径不是普通文件');
   if (stat.size > limits.maxRecordBytes) return fail('CANDIDATE_CORRUPT', `候选记录超过 ${limits.maxRecordBytes} 字节上限`);
   let raw;
   try {
@@ -360,8 +361,9 @@ function readReceipt(limits, candidateId, revision) {
   const file = receiptPath(candidateId, revision);
   let stat;
   try {
-    stat = fs.statSync(file);
-  } catch {
+    stat = fs.lstatSync(file);
+  } catch (error) {
+    if(error?.code!=='ENOENT')return fail('RECEIPT_UNREADABLE','发布收据读取异常，暂缓处理');
     return { ok: true, receipt: null };
   }
   if (!stat.isFile()) return fail('RECEIPT_CORRUPT', '收据路径不是普通文件');
@@ -391,6 +393,8 @@ function readReceiptSafe(limits, candidateId, revision) {
  */
 function writeReceipt(limits, receipt, { source = 'prepare', allowDigestChange = false } = {}) {
   const existing = readReceipt(limits, receipt.candidateId, receipt.reviewedRevision);
+  // Callers treat a normal return as a durable write. Propagate all read failures.
+  if (!existing.ok) throw Object.assign(new Error(existing.error), {code:existing.code || 'RECEIPT_UNREADABLE'});
   if (existing.ok && existing.receipt) {
     const prev = existing.receipt;
     const digestChanged = prev.plannedDigest !== receipt.plannedDigest;
@@ -628,6 +632,29 @@ function diagnosticIdentity(diagnostic, origin) {
     proposalDigest: sha256(`kc5-diagnostic-proposal\u0000${seed}`),
     identity: `diagnostic::${diagnostic.kind}`,
   };
+}
+
+// Capture-only synchronous helpers: invoked inside the existing data lock. An automatic
+// replay must never merge origins into an existing candidate or change its revision.
+export function capturePlan(proposed){
+  const check=validateProposed(proposed);
+  if(!check.ok)return null;
+  const ident=identityOf(check.value);
+  return ident.ok?{ident,value:check.value}:null;
+}
+export function captureProbe(candidateId,origin){
+  if(!isCandidateId(candidateId))throw Error('invalid candidate id');
+  const f=readRecord(LIMITS,candidateId);
+  if(f.ok)return sameOrigin(f.record.origins[0],origin)?'own':'exists';
+  if(f.code==='CANDIDATE_NOT_FOUND')return 'absent';
+  throw Error('candidate unreadable');
+}
+export function captureCreate(plan,origin){
+  const o=normalizeOrigin(origin);
+  if(!o.ok||!o.value)throw Error('invalid capture origin');
+  if(captureProbe(plan.ident.candidateId,o.value)!=='absent')throw Error('candidate changed');
+  const result=createRecord(LIMITS,plan.ident,{kind:'content',proposed:plan.value,origin:o.value});
+  if(!result.ok)throw Error('candidate write failed');
 }
 
 async function proposeImpl(overrides, input) {
@@ -914,6 +941,7 @@ function recoverIntent(limits, record, target, actualDigest, reviewSummary, lock
   const intent = record.intent;
   const rev = intent?.reviewedRevision ?? record.revision;
   const receiptInfo = readReceiptSafe(limits, record.candidateId, rev);
+  if (receiptInfo.error) return { kind: 'done', result: fail(receiptInfo.code || 'RECEIPT_UNREADABLE', receiptInfo.error) };
   const receipt = receiptInfo.receipt;
   const planned = intent?.plannedDigest || receipt?.plannedDigest || null;
   const expected = intent?.expectedDigest ?? receipt?.expectedDigest ?? null;
@@ -986,6 +1014,8 @@ function preparePublish(d, params) {
   const found = readRecord(limits, params.candidateId);
   if (!found.ok) return found;
   const record = found.record;
+  const preflightReceipt = readReceipt(limits, record.candidateId, record.intent?.reviewedRevision ?? record.revision);
+  if (!preflightReceipt.ok) return { ...preflightReceipt, committed: false };
 
   if (record.kind !== 'content') {
     return fail('DIAGNOSTIC_NOT_PUBLISHABLE', '畸形登记候选只作审计，不能发布为正式卡');
@@ -1082,6 +1112,7 @@ function finalizePublish(d, ctx, stored) {
   }
   const record = found.record;
   const receiptInfo = readReceiptSafe(limits, ctx.candidateId, ctx.reviewedRevision);
+  if (receiptInfo.error) return fail(receiptInfo.code || 'RECEIPT_UNREADABLE', receiptInfo.error, { committed: !!stored?.committed, statusPending:true, nextAction:'reconcile' });
   const receipt = receiptInfo.receipt;
   const plannedDigest = receipt?.plannedDigest || ctx.plannedDigest;
 
@@ -1247,6 +1278,7 @@ async function callWriter(d, ctx) {
       throw err;
     }
     const existing = readReceiptSafe(d.limits, ctx.candidateId, ctx.reviewedRevision);
+    if (existing.error) throw Object.assign(new Error(existing.error), {code:existing.code || 'RECEIPT_UNREADABLE'});
     const receipt = existing.receipt || baseReceipt(ctx);
     try {
       writeReceipt(d.limits, {
@@ -1377,6 +1409,7 @@ async function reconcileImpl(overrides, input) {
     // publishing / conflict：以 plannedDigest 与当前摘要决定「已提交」还是「意图失效」
     const rev = record.intent?.reviewedRevision ?? record.revision;
     const receiptInfo = readReceiptSafe(limits, candidateId, rev);
+    if (receiptInfo.error) return fail(receiptInfo.code || 'RECEIPT_UNREADABLE',receiptInfo.error,{nextAction:'reconcile'});
     const receipt = receiptInfo.receipt;
     const planned = record.intent?.plannedDigest || receipt?.plannedDigest || null;
     const expected = record.intent?.expectedDigest ?? receipt?.expectedDigest ?? null;
