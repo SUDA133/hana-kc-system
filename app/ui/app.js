@@ -191,6 +191,13 @@ async function loadStatus() {
     const target = $('status-page'); target.replaceChildren(); const heading = el('div', null, 'status-heading'); heading.append(el('h2', '运行状态'), el('span', `KC System ${r.version}`, 'badge')); target.append(heading);
     const grid = el('div', null, 'status-grid');
     const cells = [['正式知识库', r.repository.complete ? r.repository.total : '不完整', r.repository.complete ? '正式记录数量' : '存在诊断，请核对下方详情'], ['候选', r.candidates.ok ? r.candidates.total : '不可用', '包含各状态候选'], ['生命周期', r.lifecycle.ok ? '可读取' : '不可用', `修订 ${r.lifecycle.revision ?? '未知'}`], ['索引', r.index.status, '索引异常时检索可回退扫描'], ['数据锁', r.lock.state, r.lock.remedy || '只读诊断，不自动恢复'], ['运行观察', r.runtime.status, '注册与加载不等于所有路径验证通过'], ['HC 快照', r.hc.ok ? '可读取' : '不可用', '独立于正式库与候选审阅'], ['策略版本', String(r.policyVersion), '普通工具不受 KC 打卡门拦截']];
+    const cap = r.capture;
+    if (cap?.available) {
+      const c=cap.totals;
+      cells.push(['自动捕获', cap.enabled===false?'已关闭':cap.healthy?'可用':'需核对', '受理 '+c.accepted+' · 收到 '+c.received+' · 等待 '+cap.pending],
+        ['新增候选', String(c.created), '只进入待审 · 重复送达 '+c.replays+' · 已有内容 '+c.duplicates],
+        ['捕获待处理', String(cap.retry), '不完整 '+c.partial+' · 格式问题 '+c.malformed+' · 冲突 '+c.conflicts+' · 过期 '+c.expired]);
+    } else if(cap) cells.push(['自动捕获','统计不可用','请核查存储与回调状态']);
     for (const [label, value, hint] of cells) { const cell = el('div', null, 'status-cell'); cell.append(el('p', label), el('strong', value ?? '未知'), el('small', hint)); grid.append(cell); } target.append(grid);
     const diags = [...(r.repository.diagnostics || []), ...(r.candidates.diagnostics || [])];
     if (diags.length) { target.append(el('h3', '完整性诊断', 'section-label')); for (const d of diags) target.append(el('pre', JSON.stringify(d, null, 2))); }
