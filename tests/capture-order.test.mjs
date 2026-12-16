@@ -1,0 +1,51 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {configureDataRoot} from '../app/lib/io-root.js';
+const root=fs.mkdtempSync(join(tmpdir(),'kc-order-'));
+configureDataRoot(root);
+const {registerHooks}=await import('../app/lib/hooks.js');
+const {summary}=await import('../app/lib/capture-journal.js');
+const hooks=new Map(),events=new Set(),session={sessionId:'a',sessionPath:'chat-a'};
+const sdk={hooks:{onDecision:async(k,f)=>hooks.set(k,f)},config:{get:async()=>true},bus:{async subscribe(f,filter){events.add(f);return ()=>events.delete(f)}}};
+const regs=await registerHooks(sdk);
+const send=(toolName,details,content='',s=session)=>hooks.get('tools/post-execute')({toolName,details,content,session:s});
+const offer=id=>send('agent',{action:'spawn',taskId:id,streamStatus:'running',executorAgentId:'atlas'});
+const body=id=>'[KNOWLEDGE_STORE]\nTrial data for '+id+'\n索引：kc--atlas-note--'+id+' | test | Summary '+id+'\n[/KNOWLEDGE_STORE]';
+const item=id=>({taskId:id,status:'resolved',type:'subagent',result:body(id)});
+const msg=id=>({type:'deferred_result',taskId:id,taskType:'subagent',status:'success',result:body(id)});
+const emit=async e=>{for(const f of events)await f(e,session.sessionPath)};
+const get=(row,s)=>send('task',{tasks:[row]},'',s);
+const files=()=>fs.existsSync(join(root,'candidates'))?fs.readdirSync(join(root,'candidates')).filter(n=>n.endsWith('.json')):[];
+test.after(async()=>{for(const r of regs.receipts)if(typeof r.receipt==='function')await r.receipt();fs.rmSync(root,{recursive:true,force:true})});
+test('reordered delivery is held only in memory until a matching dispatch is accepted',async()=>{
+ await send('agent',{taskId:'first',streamStatus:'running'});
+ const before=files().length;
+ await emit(msg('early-note'));assert.equal(files().length,before);
+ await offer('early-note');assert.equal(files().length,before+1);assert.ok(summary().totals.early>=1);
+});
+test('documented tool_execution_end carries the same authoritative task status text as post-execute',async()=>{
+ const id='end-event';await offer(id);const n=files().length;
+ await emit({type:'tool_execution_end',toolName:'task',isError:false,result:{content:[{type:'text',text:JSON.stringify({tasks:[item(id)]})}]}});
+ assert.equal(files().length,n+1);await get(item(id));assert.equal(files().length,n+1);
+});
+test('reject contradictory fields, invalid session and quoted receipt; an empty event cannot consume the full result',async()=>{
+ const id='receipt-check';const n=files().length;
+ await send('agent',{},JSON.stringify({background_task:{task_id:id,type:'subagent',status:'running'}}));await get(item(id));assert.equal(files().length,n);
+ await offer(id);await get(item(id),{...session,sessionPath:'chat-b'});await emit({...msg(id),sessionId:'b'});
+ await emit({...msg(id),task:{taskId:id,type:'subagent',status:'failed'}});
+ await get({...item(id),result:''});assert.equal(files().length,n);
+ await get(item(id));assert.equal(files().length,n+1);
+});
+test('mixed structured workflow cannot accept partial or cross-author nodes',async()=>{
+ const id='workflow-988';const n=files().length;
+ await send('workflow',{taskId:id,streamStatus:'running'});
+ await get({taskId:id,type:'workflow',status:'resolved',result:{reports:[{agentId:'nova',text:body('bad-owner')}]}});
+ assert.equal(files().length,n);
+ await get({taskId:id,type:'workflow',status:'resolved',result:{reports:[{agentId:'atlas',partial:true,text:body('incomplete')}]}});
+ assert.equal(files().length,n);
+ await get({taskId:id,type:'workflow',status:'resolved',result:{reports:[{agentId:'atlas',text:body('owner-ok')}]}});
+ assert.equal(files().length,n+1);
+});
