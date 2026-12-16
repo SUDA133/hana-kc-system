@@ -1,10 +1,10 @@
 ---
 name: kc-system
-description: "知识卡片（KC）系统的使用规范（公开版 v1.0.0）：按需检索正式卡片、标注生命周期、审查并发布候选、处理错误与锁恢复。触发：调用 kc_check / kc_query / kc_store / kc_verify / kc_archive / kc_status、检索或写入知识卡片、处理候选与待核验项、查看卡片失效提示、诊断 KC 存储与锁。"
+description: "知识卡片（KC）系统的使用规范（公开版 v1.1.2）：按需检索正式卡片、标注生命周期、审查并发布候选、处理错误与锁恢复。触发：调用 kc_check / kc_query / kc_store / kc_verify / kc_archive / kc_status、检索或写入知识卡片、处理候选与待核验项、查看卡片失效提示、诊断 KC 存储与锁。"
 default-enabled: false
 ---
 
-# kc-system — 知识卡片系统（公开版 v1.0.0）
+# kc-system — 知识卡片系统（公开版 v1.1.2）
 
 KC 是本地知识库：正式卡片可检索、可被 HC 服务读取；候选只是待审建议。它不拦截普通工具，也不要求每个任务先打卡。检索命中表示库里有这条记录，不表示内容正确或仍然有效。
 
@@ -75,8 +75,9 @@ kc_archive { text: "[KNOWLEDGE_STORE] ..." }   # 手动恢复入口，只处理�
 kc_archive { proposals: [ { agent, id, keywords, summary, content, related? } ] }   # ≤20 条
 ```
 
-- 自动捕获只在 post-execute 对可识别的代理结果提候选（闭合区块单块 ≤8k、总 ≤64k），只提候选、不写正式库；没有新知识跳过，畸形区块生成带 diagnostic 的候选。它不承诺覆盖所有异步结果（deferred_result 没有公开接线），漏掉的用 `kc_archive` 手动补。
-- 自动捕获由 `autoCapture` 控制：未设置时按开启处理；配置读取失败只暂停本次捕获并记 health，不拦普通工具。
+- 自动捕获只提待审候选。对同会话受理的直派与工作流任务，支持同步结果、后台完成事件、结构化通知和原会话查询返回的完整结果。重复投递相同内容不改写候选。工作流节点作者未核实，发布前请复核。
+- 若需核对自动收件，先记录 `kc_status` 和候选列表，再读取任务结果。`capture.totals.fromEvent` 与 `fromStatus` 分别统计事件与查询首收，`created` 为新增候选数。`capture.eventTrace` 只用于本进程诊断。同一结果内如有格式不完整的草案，应检查整份结果，不能只根据回执判断收齐。通知缺失时可在原会话用已获授权的任务编号取回完整结果；仍缺件时再考虑 `kc_archive`。
+- 自动捕获由 `autoCapture` 控制：未设置时按开启处理；配置读取失败会暂停捕获、清理暂存和订阅，恢复后应复核未收任务，不拦截普通工具。
 
 `kc_verify` 处置候选与旧待核验项，两类不混装：
 
@@ -144,7 +145,7 @@ HC 走 `app:kc-system/query` 的 schemaVersion 1：`list` / `status` / `card` �
 
 ## 十、边界
 
-- 检索是关键词匹配，不是事实认证；自动捕获只覆盖可识别的结果形状，不承诺覆盖所有异步或延迟结果。
+- 检索是关键词匹配，不构成事实认证。自动收件依赖宿主回投与任务关联，不能保证离线或跨会话补收。
 - 坏行、坏 lifecycle、坏索引只报诊断，不会被 normalize 或 reindex 默认重写。
 - 本版不迁移数据：旧 pending、旧分片保持原样；升级不批量改卡，也不清空队列。
 - 随包 Skill 更新不覆盖用户已安装的旧版本；App 上线走正式审批，数据与进度状态的迁移不在本包授权内。
